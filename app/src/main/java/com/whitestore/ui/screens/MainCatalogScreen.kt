@@ -14,10 +14,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,8 +37,10 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.whitestore.data.installer.AppInstaller
+import com.whitestore.data.model.AppSource
 import com.whitestore.data.model.AppSummaryItem
 import com.whitestore.data.prefs.AppPreferences
+import com.whitestore.ui.components.AddGithubRepoDialog
 import com.whitestore.ui.components.AppCardItem
 import com.whitestore.ui.components.ExpressiveConnectedCategoryChip
 import com.whitestore.viewmodel.StoreViewModel
@@ -54,7 +58,7 @@ enum class CatalogSortOrder(val title: String, val shortTitle: String) {
 fun MainCatalogScreen(
     viewModel: StoreViewModel,
     installer: AppInstaller,
-    onNavigateToDetail: (String) -> Unit
+    onNavigateToDetail: (String, AppSource) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val packageTrigger by installer.packageUpdateTrigger.collectAsState()
@@ -84,23 +88,41 @@ fun MainCatalogScreen(
     val showAppSize by AppPreferences.homeShowAppSize
 
     val popularTags = listOf("Банки", "Мессенджеры", "Госуслуги", "Доставка", "Музыка", "Маркетплейсы", "Игры", "Карты")
+    var showAddGithubDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "WhiteStore",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (showHeaderSubtitle) {
-                            Text(
-                                text = "Чистый каталог приложений без рекламы",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ShoppingBag,
+                                contentDescription = "IzzyWhite",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(21.dp)
                             )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "IzzyWhite",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (showHeaderSubtitle) {
+                                Text(
+                                    text = "Единый каталог приложений без рекламы",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 },
@@ -156,6 +178,34 @@ fun MainCatalogScreen(
                 )
             }
 
+            // Source filter chips when multiple sources are active
+            val enabledSources = AppPreferences.enabledSources()
+            if (enabledSources.size > 1) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, bottom = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        ExpressiveConnectedCategoryChip(
+                            text = "Все источники",
+                            isSelected = uiState.selectedSourceFilter == null,
+                            onClick = { viewModel.selectSourceFilter(null) }
+                        )
+                    }
+                    items(enabledSources) { src ->
+                        val isSelected = uiState.selectedSourceFilter == src
+                        ExpressiveConnectedCategoryChip(
+                            text = src.title,
+                            isSelected = isSelected,
+                            onClick = { viewModel.selectSourceFilter(if (isSelected) null else src) }
+                        )
+                    }
+                }
+            }
+
             // Category quick tags with connected morphing style
             if (showCategoryChips) {
                 LazyRow(
@@ -196,11 +246,32 @@ fun MainCatalogScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "Ничего не найдено",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(24.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    enabledSources.isEmpty() -> "Все источники отключены — включите их в Настройках"
+                                    uiState.selectedSourceFilter == AppSource.GITHUB_RELEASES && AppPreferences.githubRepos.value.isEmpty() ->
+                                        "Вы ещё не добавили репозитории GitHub"
+                                    else -> "Ничего не найдено"
+                                },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (uiState.selectedSourceFilter == AppSource.GITHUB_RELEASES) {
+                                Button(
+                                    onClick = { showAddGithubDialog = true },
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Добавить репозиторий")
+                                }
+                            }
+                        }
                     }
                 } else {
                     val isDefaultCatalog = uiState.searchQuery.isBlank() && uiState.selectedCategory.isBlank()
@@ -249,7 +320,7 @@ fun MainCatalogScreen(
                                             items(topFeatured) { app ->
                                                 FeaturedAppCard(
                                                     item = app,
-                                                    onClick = { onNavigateToDetail(app.packageName) }
+                                                    onClick = { onNavigateToDetail(app.packageName, app.source) }
                                                 )
                                             }
                                         }
@@ -276,7 +347,7 @@ fun MainCatalogScreen(
                                             items(uiState.recommendedApps) { app ->
                                                 CompactAppCard(
                                                     item = app,
-                                                    onClick = { onNavigateToDetail(app.packageName) }
+                                                    onClick = { onNavigateToDetail(app.packageName, app.source) }
                                                 )
                                             }
                                         }
@@ -303,7 +374,7 @@ fun MainCatalogScreen(
                                             items(uiState.newApps) { app ->
                                                 CompactAppCard(
                                                     item = app,
-                                                    onClick = { onNavigateToDetail(app.packageName) }
+                                                    onClick = { onNavigateToDetail(app.packageName, app.source) }
                                                 )
                                             }
                                         }
@@ -330,7 +401,7 @@ fun MainCatalogScreen(
                                             items(uiState.gamesApps) { app ->
                                                 CompactAppCard(
                                                     item = app,
-                                                    onClick = { onNavigateToDetail(app.packageName) }
+                                                    onClick = { onNavigateToDetail(app.packageName, app.source) }
                                                 )
                                             }
                                         }
@@ -411,7 +482,7 @@ fun MainCatalogScreen(
                                                 item = app,
                                                 isInstalled = isInstalled,
                                                 showRating = showAppRating,
-                                                onClick = { onNavigateToDetail(app.packageName) },
+                                                onClick = { onNavigateToDetail(app.packageName, app.source) },
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
@@ -421,7 +492,7 @@ fun MainCatalogScreen(
                                     }
                                 }
                             } else {
-                                items(remainingApps, key = { it.packageName }) { app ->
+                                items(remainingApps, key = { "${it.source.name}:${it.packageName}" }) { app ->
                                     val isInstalled = remember(app.packageName, packageTrigger) {
                                         installer.isAppInstalled(app.packageName)
                                     }
@@ -431,7 +502,7 @@ fun MainCatalogScreen(
                                         showSubtitle = showAppDeveloper,
                                         showRating = showAppRating,
                                         showExtraInfo = showAppSize,
-                                        onClick = { onNavigateToDetail(app.packageName) }
+                                        onClick = { onNavigateToDetail(app.packageName, app.source) }
                                     )
                                 }
                             }
@@ -500,6 +571,20 @@ fun MainCatalogScreen(
                                 }
                             }
 
+                            if (uiState.selectedSourceFilter == AppSource.GITHUB_RELEASES) {
+                                item {
+                                    FilledTonalButton(
+                                        onClick = { showAddGithubDialog = true },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Добавить GitHub-репозиторий")
+                                    }
+                                }
+                            }
+
                             if (catalogStyle == "GRID") {
                                 val chunkedApps = sortedApps.chunked(2)
                                 items(chunkedApps) { rowPair ->
@@ -515,7 +600,7 @@ fun MainCatalogScreen(
                                                 item = app,
                                                 isInstalled = isInstalled,
                                                 showRating = showAppRating,
-                                                onClick = { onNavigateToDetail(app.packageName) },
+                                                onClick = { onNavigateToDetail(app.packageName, app.source) },
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
@@ -525,7 +610,7 @@ fun MainCatalogScreen(
                                     }
                                 }
                             } else {
-                                items(sortedApps, key = { it.packageName }) { app ->
+                                items(sortedApps, key = { "${it.source.name}:${it.packageName}" }) { app ->
                                     val isInstalled = remember(app.packageName, packageTrigger) {
                                         installer.isAppInstalled(app.packageName)
                                     }
@@ -535,7 +620,7 @@ fun MainCatalogScreen(
                                         showSubtitle = showAppDeveloper,
                                         showRating = showAppRating,
                                         showExtraInfo = showAppSize,
-                                        onClick = { onNavigateToDetail(app.packageName) }
+                                        onClick = { onNavigateToDetail(app.packageName, app.source) }
                                     )
                                 }
                             }
@@ -560,6 +645,13 @@ fun MainCatalogScreen(
                 }
             }
         }
+    }
+
+    if (showAddGithubDialog) {
+        AddGithubRepoDialog(
+            viewModel = viewModel,
+            onDismiss = { showAddGithubDialog = false }
+        )
     }
 }
 

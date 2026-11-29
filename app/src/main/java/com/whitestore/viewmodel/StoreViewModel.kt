@@ -10,10 +10,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.whitestore.data.api.FDroidApiService
+import com.whitestore.data.api.GithubReleasesApiService
+import com.whitestore.data.api.IzzyOnDroidApiService
 import com.whitestore.data.api.RuStoreApiService
 import com.whitestore.data.installer.AppInstaller
 import com.whitestore.data.installer.InstallState
 import com.whitestore.data.model.AppDetail
+import com.whitestore.data.model.AppSource
 import com.whitestore.data.model.AppSummaryItem
 import com.whitestore.data.model.AppUpdateInfo
 import com.whitestore.data.model.RecentAppItem
@@ -40,6 +44,7 @@ import kotlinx.serialization.json.Json
 data class StoreUiState(
     val searchQuery: String = "",
     val selectedCategory: String = "",
+    val selectedSourceFilter: AppSource? = null,
     val isSearching: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -55,6 +60,9 @@ data class StoreUiState(
 
 class StoreViewModel(
     private val apiService: RuStoreApiService,
+    private val fDroidApiService: FDroidApiService,
+    private val izzyOnDroidApiService: IzzyOnDroidApiService,
+    private val githubReleasesApiService: GithubReleasesApiService,
     private val installer: AppInstaller,
     private val selfUpdateManager: SelfUpdateManager,
     private val context: Context
@@ -70,6 +78,9 @@ class StoreViewModel(
     private val _currentDetail = MutableStateFlow<AppDetail?>(null)
     val currentDetail: StateFlow<AppDetail?> = _currentDetail.asStateFlow()
 
+    private val _availableAppSources = MutableStateFlow<List<AppDetail>>(emptyList())
+    val availableAppSources: StateFlow<List<AppDetail>> = _availableAppSources.asStateFlow()
+
     private val _isDetailLoading = MutableStateFlow(false)
     val isDetailLoading: StateFlow<Boolean> = _isDetailLoading.asStateFlow()
 
@@ -84,11 +95,25 @@ class StoreViewModel(
 
     private var currentDeveloperName: String = ""
 
-    // Pre-cache item summaries: packageName -> AppSummaryItem
+    // Pre-cache item summaries: packageName -> AppSummaryItem and "${source.name}:$packageName" -> AppSummaryItem
     val appSummaryCache = java.util.concurrent.ConcurrentHashMap<String, AppSummaryItem>()
 
-    // In-memory cache for app details: packageName -> AppDetail
+    // In-memory cache for app details: "${source.name}:$packageName" -> AppDetail
     private val appDetailCache = java.util.concurrent.ConcurrentHashMap<String, AppDetail>()
+
+    private fun summaryCacheKey(packageName: String, source: AppSource): String = "${source.name}:$packageName"
+
+    private fun cacheSummary(item: AppSummaryItem) {
+        appSummaryCache[summaryCacheKey(item.packageName, item.source)] = item
+        appSummaryCache[item.packageName] = item
+    }
+
+    fun getCachedSummary(packageName: String, source: AppSource? = null): AppSummaryItem? {
+        if (source != null) {
+            appSummaryCache[summaryCacheKey(packageName, source)]?.let { return it }
+        }
+        return appSummaryCache[packageName]
+    }
 
     // Cache for checking whether package is known in RuStore: packageName -> Boolean
     private val ruStorePackagesCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -348,29 +373,149 @@ class StoreViewModel(
         }
     }
 
+    private fun activeSources(): List<AppSource> {
+        val enabled = AppPreferences.enabledSources()
+        val filter = _uiState.value.selectedSourceFilter
+        return if (filter != null && enabled.contains(filter)) listOf(filter) else enabled
+    }
+
+    fun selectSourceFilter(source: AppSource?) {
+        _uiState.value = _uiState.value.copy(selectedSourceFilter = source)
+        val query = _uiState.value.searchQuery
+        val category = _uiState.value.selectedCategory
+        when {
+            query.isNotBlank() -> performSearch(query)
+            category.isNotBlank() -> performSearch(category)
+            else -> loadInitialCatalog()
+        }
+    }
+
+    fun onSourcesConfigChanged() {
+        val filter = _uiState.value.selectedSourceFilter
+        if (filter != null && !AppPreferences.isSourceEnabled(filter)) {
+            _uiState.value = _uiState.value.copy(selectedSourceFilter = null)
+        }
+        reloadAllData()
+    }
+
+    suspend fun refreshIzzyOnDroidIndex(): Int {
+        return izzyOnDroidApiService.refreshIndex(force = true)
+    }
+
+    suspend fun addGithubRepo(rawInput: String): Result<String> {
+        val parsed = AppPreferences.parseGithubRepoInput(rawInput)
+            ?: return Result.failure(IllegalArgumentException("Укажите owner/repo или ссылку на GitHub"))
+        val summary = githubReleasesApiService.verifyAndFetchRepo(parsed)
+            ?: return Result.failure(IllegalStateException("Репозиторий $parsed не найден или недоступен"))
+        AppPreferences.addGithubRepo(context, parsed)
+        cacheSummary(summary)
+        reloadAllData()
+        return Result.success(parsed)
+    }
+
+    fun removeGithubRepo(fullName: String) {
+        AppPreferences.removeGithubRepo(context, fullName)
+        reloadAllData()
+    }
+
+    fun selectDetailSource(detail: AppDetail) {
+        _currentDetail.value = detail
+    }
+
+    private fun interleaveResults(lists: List<List<AppSummaryItem>>): List<AppSummaryItem> {
+        val nonEmpty = lists.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return emptyList()
+        if (nonEmpty.size == 1) return nonEmpty.first()
+        val maxLen = nonEmpty.maxOf { it.size }
+        val merged = ArrayList<AppSummaryItem>()
+        val seen = HashSet<String>()
+        for (i in 0 until maxLen) {
+            for (list in nonEmpty) {
+                if (i < list.size) {
+                    val item = list[i]
+                    val key = summaryCacheKey(item.packageName, item.source)
+                    if (seen.add(key)) {
+                        merged.add(item)
+                    }
+                }
+            }
+        }
+        return merged
+    }
+
+    private suspend fun searchAcrossSources(
+        query: String,
+        sources: List<AppSource>,
+        pageNumber: Int = 0,
+        pageSize: Int = 20
+    ): List<AppSummaryItem> = kotlinx.coroutines.coroutineScope {
+        if (sources.isEmpty()) return@coroutineScope emptyList()
+        val perSourceResults = sources.map { source ->
+            async {
+                when (source) {
+                    AppSource.RUSTORE -> apiService.searchApps(query = query, pageNumber = pageNumber, pageSize = pageSize).content
+                    AppSource.IZZYONDROID -> if (pageNumber == 0) izzyOnDroidApiService.searchApps(query, limit = pageSize) else emptyList()
+                    AppSource.FDROID -> if (pageNumber == 0) fDroidApiService.searchApps(query, limit = pageSize) else emptyList()
+                    AppSource.GITHUB_RELEASES -> if (pageNumber == 0) githubReleasesApiService.searchSavedApps(query, AppPreferences.githubRepos.value) else emptyList()
+                }
+            }
+        }.awaitAll()
+        interleaveResults(perSourceResults)
+    }
+
     fun loadInitialCatalog() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             try {
-                val mainResultDeferred = async { apiService.searchApps(query = "Банк", pageNumber = 0, pageSize = 25) }
-                val recResultDeferred = async { apiService.searchApps(query = "Популярное", pageNumber = 0, pageSize = 12) }
-                val newResultDeferred = async { apiService.searchApps(query = "Новинки", pageNumber = 0, pageSize = 12) }
-                val gamesResultDeferred = async { apiService.searchApps(query = "Игры", pageNumber = 0, pageSize = 12) }
+                val sources = activeSources()
+                if (sources.isEmpty()) {
+                    _uiState.value = _uiState.value.copy(
+                        apps = emptyList(),
+                        recommendedApps = emptyList(),
+                        newApps = emptyList(),
+                        gamesApps = emptyList(),
+                        hasMorePages = false,
+                        isLoadingMore = false,
+                        isLoading = false
+                    )
+                    return@launch
+                }
 
-                val mainApps = mainResultDeferred.await().content
-                val recApps = recResultDeferred.await().content
-                val newApps = newResultDeferred.await().content
-                val gamesApps = gamesResultDeferred.await().content
+                val ruStoreActive = sources.contains(AppSource.RUSTORE)
+                val izzyActive = sources.contains(AppSource.IZZYONDROID)
+                val fDroidActive = sources.contains(AppSource.FDROID)
+                val githubActive = sources.contains(AppSource.GITHUB_RELEASES)
 
-                (mainApps + recApps + newApps + gamesApps).forEach { appSummaryCache[it.packageName] = it }
+                val mainRuDeferred = if (ruStoreActive) async { apiService.searchApps(query = "Банк", pageNumber = 0, pageSize = 20).content } else null
+                val recRuDeferred = if (ruStoreActive) async { apiService.searchApps(query = "Популярное", pageNumber = 0, pageSize = 12).content } else null
+                val newRuDeferred = if (ruStoreActive) async { apiService.searchApps(query = "Новинки", pageNumber = 0, pageSize = 12).content } else null
+                val gamesRuDeferred = if (ruStoreActive) async { apiService.searchApps(query = "Игры", pageNumber = 0, pageSize = 12).content } else null
+
+                val izzyDeferred = if (izzyActive) async { izzyOnDroidApiService.getCatalogApps(limit = 20) } else null
+                val fDroidDeferred = if (fDroidActive) async { fDroidApiService.searchApps(query = "android", limit = 16) } else null
+                val githubDeferred = if (githubActive) async { githubReleasesApiService.getSavedApps(AppPreferences.githubRepos.value) } else null
+
+                val mainRu = mainRuDeferred?.await().orEmpty()
+                val recRu = recRuDeferred?.await().orEmpty()
+                val newRu = newRuDeferred?.await().orEmpty()
+                val gamesRu = gamesRuDeferred?.await().orEmpty()
+                val izzyApps = izzyDeferred?.await().orEmpty()
+                val fDroidApps = fDroidDeferred?.await().orEmpty()
+                val githubApps = githubDeferred?.await().orEmpty()
+
+                val mainApps = interleaveResults(listOf(mainRu, izzyApps, fDroidApps, githubApps))
+                val recApps = if (recRu.isNotEmpty()) recRu else interleaveResults(listOf(izzyApps.take(8), githubApps.take(6)))
+                val newApps = if (newRu.isNotEmpty()) newRu else izzyApps.take(12)
+
+                (mainApps + recApps + newApps + gamesRu + izzyApps + fDroidApps + githubApps).forEach { cacheSummary(it) }
 
                 _uiState.value = _uiState.value.copy(
                     apps = mainApps,
                     recommendedApps = recApps,
                     newApps = newApps,
-                    gamesApps = gamesApps,
+                    gamesApps = gamesRu,
                     currentPage = 0,
-                    hasMorePages = true,
+                    hasMorePages = ruStoreActive,
                     isLoadingMore = false,
                     isLoading = false
                 )
@@ -413,15 +558,16 @@ class StoreViewModel(
             delay(300)
             _uiState.value = _uiState.value.copy(isSearching = true)
             try {
-                val suggestBody = apiService.getSearchSuggestions(newQuery)
-                _uiState.value = _uiState.value.copy(
-                    suggestions = suggestBody.suggests
-                )
+                val sources = activeSources()
+                val suggests = if (sources.contains(AppSource.RUSTORE)) {
+                    apiService.getSearchSuggestions(newQuery).suggests
+                } else emptyList()
+                _uiState.value = _uiState.value.copy(suggestions = suggests)
 
-                val appsBody = apiService.searchApps(newQuery, pageNumber = 0, pageSize = 20)
-                if (appsBody.content.isNotEmpty()) {
-                    appsBody.content.forEach { appSummaryCache[it.packageName] = it }
-                    _uiState.value = _uiState.value.copy(apps = appsBody.content)
+                val apps = searchAcrossSources(newQuery, sources, pageNumber = 0, pageSize = 20)
+                if (apps.isNotEmpty()) {
+                    apps.forEach { cacheSummary(it) }
+                    _uiState.value = _uiState.value.copy(apps = apps)
                 }
             } catch (e: Exception) {
                 // ignore
@@ -439,12 +585,13 @@ class StoreViewModel(
                 suggestions = emptyList()
             )
             try {
-                val result = apiService.searchApps(query, pageNumber = 0, pageSize = 30)
-                result.content.forEach { appSummaryCache[it.packageName] = it }
+                val sources = activeSources()
+                val apps = searchAcrossSources(query, sources, pageNumber = 0, pageSize = 25)
+                apps.forEach { cacheSummary(it) }
                 _uiState.value = _uiState.value.copy(
-                    apps = result.content,
+                    apps = apps,
                     currentPage = 0,
-                    hasMorePages = result.content.size >= 15,
+                    hasMorePages = sources.contains(AppSource.RUSTORE) && apps.size >= 15,
                     isLoadingMore = false,
                     isLoading = false
                 )
@@ -459,7 +606,8 @@ class StoreViewModel(
 
     fun loadMoreCatalogApps() {
         val state = _uiState.value
-        if (state.isLoading || state.isLoadingMore || !state.hasMorePages) return
+        val sources = activeSources()
+        if (state.isLoading || state.isLoadingMore || !state.hasMorePages || !sources.contains(AppSource.RUSTORE)) return
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingMore = true)
@@ -474,9 +622,9 @@ class StoreViewModel(
                 }
                 val result = apiService.searchApps(query, pageNumber = nextPage, pageSize = 20)
                 if (result.content.isNotEmpty()) {
-                    result.content.forEach { appSummaryCache[it.packageName] = it }
-                    val existingPkgs = state.apps.map { it.packageName }.toSet()
-                    val newUnique = result.content.filter { !existingPkgs.contains(it.packageName) }
+                    result.content.forEach { cacheSummary(it) }
+                    val existingKeys = state.apps.map { summaryCacheKey(it.packageName, it.source) }.toSet()
+                    val newUnique = result.content.filter { !existingKeys.contains(summaryCacheKey(it.packageName, it.source)) }
                     _uiState.value = _uiState.value.copy(
                         apps = state.apps + newUnique,
                         currentPage = nextPage,
@@ -514,9 +662,14 @@ class StoreViewModel(
         loadInitialCatalog()
     }
 
-    fun loadAppDetail(packageName: String) {
+    fun loadAppDetail(packageName: String, source: AppSource? = null) {
         viewModelScope.launch {
-            val cached = appDetailCache[packageName]
+            val resolvedSource = source
+                ?: getCachedSummary(packageName)?.source
+                ?: if (packageName.startsWith("gh:")) AppSource.GITHUB_RELEASES else AppSource.RUSTORE
+            val cacheKey = summaryCacheKey(packageName, resolvedSource)
+            val cached = appDetailCache[cacheKey]
+            _availableAppSources.value = emptyList()
             if (cached != null) {
                 // Show instantly from cache
                 _currentDetail.value = cached
@@ -527,10 +680,65 @@ class StoreViewModel(
             }
 
             try {
-                val detail = apiService.getAppDetail(packageName)
-                if (detail != null) {
-                    appDetailCache[packageName] = detail
-                    _currentDetail.value = detail
+                if (packageName.startsWith("gh:") || resolvedSource == AppSource.GITHUB_RELEASES) {
+                    val detail = githubReleasesApiService.getAppDetail(packageName)
+                    if (detail != null) {
+                        appDetailCache[cacheKey] = detail
+                        _currentDetail.value = detail
+                        _availableAppSources.value = listOf(detail)
+                    }
+                } else {
+                    val enabled = AppPreferences.enabledSources()
+                        .filter { it != AppSource.GITHUB_RELEASES }
+                        .let { list ->
+                            if (list.contains(resolvedSource)) list else listOf(resolvedSource) + list
+                        }
+
+                    val fetchedBySource = kotlinx.coroutines.coroutineScope {
+                        enabled.map { src ->
+                            async {
+                                val k = summaryCacheKey(packageName, src)
+                                val result = when (src) {
+                                    AppSource.RUSTORE -> apiService.getAppDetail(packageName)
+                                    AppSource.IZZYONDROID -> izzyOnDroidApiService.getAppDetail(packageName)
+                                    AppSource.FDROID -> fDroidApiService.getAppDetail(
+                                        packageName,
+                                        getCachedSummary(packageName, AppSource.FDROID)
+                                    )
+                                    AppSource.GITHUB_RELEASES -> null
+                                }
+                                if (result != null) {
+                                    appDetailCache[k] = result
+                                }
+                                src to result
+                            }
+                        }.awaitAll()
+                    }
+
+                    val validDetailsRaw = fetchedBySource.mapNotNull { it.second }
+                    // Enrich F-Droid entry with name/icon/description from another source if F-Droid summary wasn't cached
+                    val donor = validDetailsRaw.firstOrNull { it.source != AppSource.FDROID }
+                    val validDetails = validDetailsRaw.map { d ->
+                        if (d.source == AppSource.FDROID && d.appName == d.packageName && donor != null) {
+                            d.copy(
+                                appName = donor.appName,
+                                iconUrl = donor.iconUrl ?: d.iconUrl,
+                                shortDescription = d.shortDescription ?: donor.shortDescription,
+                                fullDescription = donor.fullDescription ?: d.fullDescription
+                            ).also { appDetailCache[summaryCacheKey(packageName, AppSource.FDROID)] = it }
+                        } else {
+                            d
+                        }
+                    }
+
+                    val orderedDetails = validDetails.sortedBy { if (it.source == resolvedSource) 0 else 1 }
+                    _availableAppSources.value = orderedDetails
+
+                    val primaryDetail = orderedDetails.firstOrNull { it.source == resolvedSource }
+                        ?: orderedDetails.firstOrNull()
+                    if (primaryDetail != null) {
+                        _currentDetail.value = primaryDetail
+                    }
                 }
             } catch (e: Exception) {
                 if (_currentDetail.value == null) {
@@ -613,7 +821,15 @@ class StoreViewModel(
         }
     }
 
-    fun startDownload(appId: Long, packageName: String, appName: String, saveOnly: Boolean = false, versionName: String? = null) {
+    fun startDownload(
+        appId: Long,
+        packageName: String,
+        appName: String,
+        saveOnly: Boolean = false,
+        versionName: String? = null,
+        directDownloadUrl: String? = null,
+        source: AppSource = AppSource.RUSTORE
+    ) {
         val existingJob = activeDownloadJobs[packageName]
         if (existingJob != null && existingJob.isActive) {
             return
@@ -639,6 +855,27 @@ class StoreViewModel(
             val prevPausedState = installer.installState.value[packageName] as? InstallState.Paused
             installer.setResolving(packageName)
             try {
+                if (!directDownloadUrl.isNullOrBlank()) {
+                    installer.downloadAndInstall(packageName, directDownloadUrl, appName, saveOnly = saveOnly, versionName = versionName)
+                    return@launch
+                }
+
+                if (source != AppSource.RUSTORE) {
+                    val detail = when (source) {
+                        AppSource.IZZYONDROID -> izzyOnDroidApiService.getAppDetail(packageName)
+                        AppSource.FDROID -> fDroidApiService.getAppDetail(packageName, getCachedSummary(packageName, AppSource.FDROID))
+                        AppSource.GITHUB_RELEASES -> githubReleasesApiService.getAppDetail(packageName)
+                        AppSource.RUSTORE -> null
+                    }
+                    val resolvedUrl = detail?.directDownloadUrl
+                    if (!resolvedUrl.isNullOrBlank()) {
+                        installer.downloadAndInstall(packageName, resolvedUrl, appName, saveOnly = saveOnly, versionName = versionName ?: detail.versionName)
+                    } else {
+                        installer.updateState(packageName, prevPausedState ?: InstallState.Error("APK-файл для скачивания не найден"))
+                    }
+                    return@launch
+                }
+
                 var targetAppId = appId
                 if (targetAppId <= 0L) {
                     val detail = apiService.getAppDetail(packageName)
@@ -723,29 +960,50 @@ class StoreViewModel(
                                     }
                                     val localName = packageInfo.versionName ?: ""
 
-                                    val storeDetail = apiService.getAppDetail(pkgName)
-                                    if (storeDetail != null && storeDetail.versionCode != null) {
-                                        val remoteCode = storeDetail.versionCode
-                                        if (remoteCode > localCode) {
-                                            Log.d(TAG, "Update available for $pkgName: local=$localCode, remote=$remoteCode")
-                                            val localBitmap = try {
-                                                pm.getApplicationIcon(appInfo).toBitmap().asImageBitmap()
-                                            } catch (e: Exception) {
-                                                null
-                                            }
-                                            AppUpdateInfo(
-                                                appId = storeDetail.appId,
-                                                packageName = pkgName,
-                                                appName = storeDetail.appName.ifBlank { pm.getApplicationLabel(appInfo).toString() },
-                                                currentVersionCode = localCode,
-                                                currentVersionName = localName,
-                                                targetVersionCode = remoteCode,
-                                                targetVersionName = storeDetail.versionName ?: "",
-                                                fileSize = storeDetail.fileSize ?: 0L,
-                                                iconUrl = storeDetail.iconUrl,
-                                                localIconBitmap = localBitmap
-                                            )
-                                        } else null
+                                    var bestDetail: AppDetail? = null
+                                    if (AppPreferences.sourceRuStoreEnabled.value) {
+                                        val ruDetail = apiService.getAppDetail(pkgName)
+                                        if (ruDetail?.versionCode != null && ruDetail.versionCode > localCode) {
+                                            bestDetail = ruDetail
+                                        }
+                                    }
+                                    if (AppPreferences.sourceIzzyOnDroidEnabled.value) {
+                                        val izzyDetail = izzyOnDroidApiService.getAppDetail(pkgName)
+                                        if (izzyDetail?.versionCode != null && izzyDetail.versionCode > localCode &&
+                                            (bestDetail?.versionCode == null || izzyDetail.versionCode > bestDetail.versionCode)
+                                        ) {
+                                            bestDetail = izzyDetail
+                                        }
+                                    }
+                                    if (bestDetail == null && AppPreferences.sourceFDroidEnabled.value) {
+                                        val fdDetail = fDroidApiService.getAppDetail(pkgName)
+                                        if (fdDetail?.versionCode != null && fdDetail.versionCode > localCode) {
+                                            bestDetail = fdDetail
+                                        }
+                                    }
+
+                                    if (bestDetail != null && bestDetail.versionCode != null) {
+                                        val remoteCode = bestDetail.versionCode!!
+                                        Log.d(TAG, "Update available for $pkgName (${bestDetail.source}): local=$localCode, remote=$remoteCode")
+                                        val localBitmap = try {
+                                            pm.getApplicationIcon(appInfo).toBitmap().asImageBitmap()
+                                        } catch (e: Exception) {
+                                            null
+                                        }
+                                        AppUpdateInfo(
+                                            appId = bestDetail.appId,
+                                            packageName = pkgName,
+                                            appName = bestDetail.appName.ifBlank { pm.getApplicationLabel(appInfo).toString() },
+                                            currentVersionCode = localCode,
+                                            currentVersionName = localName,
+                                            targetVersionCode = remoteCode,
+                                            targetVersionName = bestDetail.versionName ?: "",
+                                            fileSize = bestDetail.fileSize ?: 0L,
+                                            iconUrl = bestDetail.iconUrl,
+                                            localIconBitmap = localBitmap,
+                                            source = bestDetail.source,
+                                            directDownloadUrl = bestDetail.directDownloadUrl
+                                        )
                                     } else null
                                 } catch (e: Exception) {
                                     null
@@ -784,7 +1042,14 @@ class StoreViewModel(
             if (currentState is InstallState.ReadyToInstall) {
                 installer.installDownloadedApk(update.packageName)
             } else {
-                startDownload(update.appId, update.packageName, update.appName)
+                startDownload(
+                    appId = update.appId,
+                    packageName = update.packageName,
+                    appName = update.appName,
+                    versionName = update.targetVersionName,
+                    directDownloadUrl = update.directDownloadUrl,
+                    source = update.source
+                )
             }
         }
     }

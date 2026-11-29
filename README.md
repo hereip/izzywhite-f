@@ -1,51 +1,42 @@
-# WhiteStore — IzzyWhite
+# IzzyWhite (`izzywhite-f`)
 
-[![GitHub Release](https://img.shields.io/github/v/release/Rom4ik-12/WhiteStore?style=flat-square&color=007AFF)](https://github.com/Rom4ik-12/WhiteStore/releases/latest)
-[![GitHub Downloads](https://img.shields.io/github/downloads/Rom4ik-12/WhiteStore/total?style=flat-square&color=34C759)](https://github.com/Rom4ik-12/WhiteStore/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
-**IzzyWhite** — форк WhiteStore, Android-клиента каталога RuStore. Цель форка — расширить возможности оригинального проекта и добавить поддержку альтернативных источников приложений, включая F-Droid, IzzyOnDroid и GitHub Releases.
+**IzzyWhite** — форк [WhiteStore](https://github.com/Rom4ik-12/WhiteStore) от **hereip** с поддержкой нескольких независимых источников приложений: **RuStore**, **IzzyOnDroid**, **F-Droid** и **GitHub Releases**.
 
-Проект сохраняет основу WhiteStore и развивается отдельно от оригинала.
+Форк использует отдельный идентификатор пакета `com.izzywhite` и может устанавливаться на устройство рядом с оригинальным WhiteStore.
 
 ## Возможности
 
-### Каталог и поиск
-- Поиск приложений с задержкой ввода (debounce).
-- Поисковые подсказки с иконками.
-- Страница приложения с описанием, скриншотами, рейтингом, категорией и информацией о версии.
+### Мультиисточниковость
+- **RuStore** — витрина, поиск, подсказки, рейтинги, приложения разработчиков и загрузка APK с изолированными SSL-сертификатами только для доменов `rustore.ru`.
+- **IzzyOnDroid** — индекс репозитория `apt.izzysoft.de` с локальным кэшированием, поиском, скриншотами и прямой загрузкой APK.
+- **F-Droid** — поиск через `search.f-droid.org`, проверка версий через `f-droid.org/api/v1` и прямая загрузка APK.
+- **GitHub Releases** — добавление нужных репозиториев вручную пользователем (`owner/repo` или ссылка на GitHub), просмотр релизов и скачивание `.apk` напрямую из релизов.
+- **Экран «Источники» в настройках** — включение и отключение каждого источника, ручное обновление индекса IzzyOnDroid и управление списком GitHub-репозиториев.
+- **Выбор источника при установке** — если приложение найдено сразу в нескольких включённых источниках, на экране приложения доступны переключение источника и выбор источника при нажатии «Скачать» / «Обновить».
 
 ### Установка и обновления
-- Загрузка APK, в том числе извлечение APK из ZIP-архивов.
-- Передача APK системному установщику Android.
-- Настройки автоматической проверки обновлений и сетевого режима.
-- Игнорирование выбранных приложений при проверке обновлений.
+- Загрузка APK с поддержкой паузы/докачки (`Range`), отображением скорости и ограничением скорости скачивания.
+- Извлечение APK из ZIP-архивов и сохранение APK в папку «Загрузки».
+- Проверка обновлений установленных приложений по активным источникам (`RuStore`, `IzzyOnDroid`, `F-Droid`) и пакетное обновление.
+- Игнорирование выбранных приложений и фоновая проверка обновлений.
 
-### Интерфейс и настройки
-- Интерфейс на Jetpack Compose и Material 3 Expressive.
-- Светлая, тёмная и системная темы.
-- Динамические цвета Material You и настройка акцентного цвета.
-- Дополнительные параметры отображения списков и обновлений.
-
-### Источники приложений
-Планируемое и/или реализуемое направление развития форка — поддержка дополнительных репозиториев и источников:
-- RuStore
-- F-Droid
-- IzzyOnDroid
-- GitHub Releases
-
-> Список источников и их доступность могут меняться по мере разработки форка.
+### Интерфейс и персонализация
+- Jetpack Compose и Material 3 Expressive.
+- Светлая, тёмная, AMOLED и системная темы, динамические цвета Monet и выбор акцентного цвета.
+- Настройка разделов главного экрана, стиля каталога (список / сетка), формы и цвета бейджа обновлений, а также иконки приложения на рабочем столе.
+- Небольшая пасхалка в настройках (5 нажатий по заголовку «Создатели»).
 
 ## Технологии
 
 - Kotlin
-- Jetpack Compose
-- Material 3 Expressive
+- Jetpack Compose & Material 3 Expressive
 - MVVM, ViewModel, StateFlow
 - OkHttp
 - Kotlinx Serialization
 - Kotlin Coroutines
-- Coil
+- Coil 3
 
 ## Сборка
 
@@ -68,27 +59,22 @@ cd izzywhite-f
 ```
 
 Готовые APK будут в:
-
 - `app/build/outputs/apk/debug/`
 - `app/build/outputs/apk/release/`
 
 ## Лицензия и авторство
 
-Форк распространяется на условиях лицензии [MIT](LICENSE). Сохраняйте уведомления об авторских правах и лицензию оригинального проекта.
+Форк распространяется на условиях лицензии [MIT](LICENSE). Уведомления об авторских правах и лицензия оригинального проекта сохранены.
 
-IzzyWhite — неофициальный форк и не связан с VK, RuStore, F-Droid или IzzyOnDroid.
+IzzyWhite — неофициальный клиент и не связан с VK, RuStore, F-Droid, IzzyOnDroid или GitHub.
 
-## Ссылки
+## Авторы и ссылки
+
+### Создатель форка (IzzyWhite)
+- GitHub: [hereip/izzywhite-f](https://github.com/hereip/izzywhite-f)
+- Telegram: [@hereip_chan](https://t.me/hereip_chan) / [@hereprojects](https://t.me/hereprojects)
+- Issues форка: [Сообщить о проблеме или предложить идею](https://github.com/hereip/izzywhite-f/issues)
 
 ### Автор оригинального WhiteStore
-- Telegram-канал WhiteStore: [@whitestorefoss](https://t.me/whitestorefoss)
 - Оригинальный репозиторий: [Rom4ik-12/WhiteStore](https://github.com/Rom4ik-12/WhiteStore)
-- Issues оригинального проекта: [WhiteStore Issues](https://github.com/Rom4ik-12/WhiteStore/issues)
-
-### Разработчик форка
-- Telegram: [@hereip_chan](https://t.me/hereip_chan)
-- Проекты / Telegram: [@hereprojects](https://t.me/hereprojects)
-- GitHub: [hereip](https://github.com/hereip)
-
-### Обратная связь
-- Issues форка: [Сообщить о проблеме или предложить идею](https://github.com/hereip/izzywhite-f/issues)
+- Telegram-канал WhiteStore: [@whitestorefoss](https://t.me/whitestorefoss)

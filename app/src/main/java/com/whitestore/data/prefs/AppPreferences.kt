@@ -94,6 +94,13 @@ object AppPreferences {
     private const val KEY_HOME_SHOW_APP_RATING = "home_show_app_rating"
     private const val KEY_HOME_SHOW_APP_SIZE = "home_show_app_size"
 
+    // App sources keys
+    private const val KEY_SOURCE_RUSTORE_ENABLED = "source_rustore_enabled"
+    private const val KEY_SOURCE_IZZYONDROID_ENABLED = "source_izzyondroid_enabled"
+    private const val KEY_SOURCE_FDROID_ENABLED = "source_fdroid_enabled"
+    private const val KEY_SOURCE_GITHUB_ENABLED = "source_github_enabled"
+    private const val KEY_GITHUB_REPOS = "github_repos"
+
     val openAfterInstall = mutableStateOf(false)
     val deleteApkAfterInstall = mutableStateOf(false)
     val ignoredPackages = mutableStateOf<Set<String>>(emptySet())
@@ -129,6 +136,13 @@ object AppPreferences {
     val homeShowAppDeveloper = mutableStateOf(true)
     val homeShowAppRating = mutableStateOf(true)
     val homeShowAppSize = mutableStateOf(true)
+
+    // App sources states
+    val sourceRuStoreEnabled = mutableStateOf(true)
+    val sourceIzzyOnDroidEnabled = mutableStateOf(true)
+    val sourceFDroidEnabled = mutableStateOf(true)
+    val sourceGithubEnabled = mutableStateOf(true)
+    val githubRepos = mutableStateOf<Set<String>>(emptySet())
 
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -202,6 +216,13 @@ object AppPreferences {
         homeShowAppDeveloper.value = prefs.getBoolean(KEY_HOME_SHOW_APP_DEVELOPER, true)
         homeShowAppRating.value = prefs.getBoolean(KEY_HOME_SHOW_APP_RATING, true)
         homeShowAppSize.value = prefs.getBoolean(KEY_HOME_SHOW_APP_SIZE, true)
+
+        // App sources
+        sourceRuStoreEnabled.value = prefs.getBoolean(KEY_SOURCE_RUSTORE_ENABLED, true)
+        sourceIzzyOnDroidEnabled.value = prefs.getBoolean(KEY_SOURCE_IZZYONDROID_ENABLED, true)
+        sourceFDroidEnabled.value = prefs.getBoolean(KEY_SOURCE_FDROID_ENABLED, true)
+        sourceGithubEnabled.value = prefs.getBoolean(KEY_SOURCE_GITHUB_ENABLED, true)
+        githubRepos.value = prefs.getStringSet(KEY_GITHUB_REPOS, emptySet())?.toSet() ?: emptySet()
     }
 
     fun setOpenAfterInstall(context: Context, value: Boolean) {
@@ -415,5 +436,78 @@ object AppPreferences {
         appIcon.value = icon
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit { putString(KEY_APP_ICON, icon) }
+    }
+
+    fun isSourceEnabled(source: com.whitestore.data.model.AppSource): Boolean {
+        return when (source) {
+            com.whitestore.data.model.AppSource.RUSTORE -> sourceRuStoreEnabled.value
+            com.whitestore.data.model.AppSource.IZZYONDROID -> sourceIzzyOnDroidEnabled.value
+            com.whitestore.data.model.AppSource.FDROID -> sourceFDroidEnabled.value
+            com.whitestore.data.model.AppSource.GITHUB_RELEASES -> sourceGithubEnabled.value
+        }
+    }
+
+    fun setSourceEnabled(context: Context, source: com.whitestore.data.model.AppSource, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        when (source) {
+            com.whitestore.data.model.AppSource.RUSTORE -> {
+                sourceRuStoreEnabled.value = enabled
+                prefs.edit { putBoolean(KEY_SOURCE_RUSTORE_ENABLED, enabled) }
+            }
+            com.whitestore.data.model.AppSource.IZZYONDROID -> {
+                sourceIzzyOnDroidEnabled.value = enabled
+                prefs.edit { putBoolean(KEY_SOURCE_IZZYONDROID_ENABLED, enabled) }
+            }
+            com.whitestore.data.model.AppSource.FDROID -> {
+                sourceFDroidEnabled.value = enabled
+                prefs.edit { putBoolean(KEY_SOURCE_FDROID_ENABLED, enabled) }
+            }
+            com.whitestore.data.model.AppSource.GITHUB_RELEASES -> {
+                sourceGithubEnabled.value = enabled
+                prefs.edit { putBoolean(KEY_SOURCE_GITHUB_ENABLED, enabled) }
+            }
+        }
+    }
+
+    fun enabledSources(): List<com.whitestore.data.model.AppSource> {
+        return com.whitestore.data.model.AppSource.entries.filter { isSourceEnabled(it) }
+    }
+
+    fun parseGithubRepoInput(rawInput: String): String? {
+        var cleaned = rawInput.trim()
+        if (cleaned.isEmpty()) return null
+        cleaned = cleaned
+            .removePrefix("https://github.com/")
+            .removePrefix("http://github.com/")
+            .removePrefix("github.com/")
+            .trim('/')
+            .removeSuffix(".git")
+        val parts = cleaned.split('/').filter { it.isNotBlank() }
+        if (parts.size < 2) return null
+        val owner = parts[0]
+        val repo = parts[1]
+        if (!owner.matches(Regex("^[\\w.-]+$")) || !repo.matches(Regex("^[\\w.-]+$"))) {
+            return null
+        }
+        return "$owner/$repo"
+    }
+
+    fun addGithubRepo(context: Context, fullName: String) {
+        val normalized = parseGithubRepoInput(fullName) ?: return
+        val current = githubRepos.value.toMutableSet()
+        if (current.add(normalized)) {
+            githubRepos.value = current
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit { putStringSet(KEY_GITHUB_REPOS, current) }
+        }
+    }
+
+    fun removeGithubRepo(context: Context, fullName: String) {
+        val current = githubRepos.value.toMutableSet()
+        if (current.remove(fullName)) {
+            githubRepos.value = current
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit { putStringSet(KEY_GITHUB_REPOS, current) }
+        }
     }
 }

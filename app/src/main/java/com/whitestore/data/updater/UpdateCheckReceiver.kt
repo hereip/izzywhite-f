@@ -124,7 +124,7 @@ class UpdateCheckReceiver : BroadcastReceiver() {
 
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("WhiteStore")
+            .setContentTitle("IzzyWhite")
             .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)

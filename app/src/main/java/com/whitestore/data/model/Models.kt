@@ -3,6 +3,14 @@ package com.whitestore.data.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+enum class AppSource(val title: String, val shortLabel: String, val description: String) {
+    IZZYONDROID("IzzyOnDroid", "IzzyOnDroid", "Репозиторий FOSS-приложений IzzySoft"),
+    RUSTORE("RuStore", "RuStore", "Официальный каталог RuStore"),
+    FDROID("F-Droid", "F-Droid", "Открытый каталог свободного ПО"),
+    GITHUB_RELEASES("GitHub Releases", "GitHub", "Прямые APK-релизы из GitHub")
+}
+
+@Serializable
 data class ApiResponse<T>(
     val code: String? = null,
     val message: String? = null,
@@ -47,7 +55,11 @@ data class AppSummaryItem(
     val averageUserRating: Double? = null,
     val totalRatings: Long? = null,
     val roundedDownloadsText: String? = null,
-    val companyName: String? = null
+    val companyName: String? = null,
+    val source: AppSource = AppSource.RUSTORE,
+    val directDownloadUrl: String? = null,
+    val sourceUrl: String? = null,
+    val githubRepo: String? = null
 )
 
 @Serializable
@@ -71,7 +83,11 @@ data class AppDetail(
     val whatsNew: String? = null,
     val fileUrls: List<AppScreenshot> = emptyList(),
     val ageRestriction: AgeRestriction? = null,
-    val rating: AppRating? = null
+    val rating: AppRating? = null,
+    val source: AppSource = AppSource.RUSTORE,
+    val directDownloadUrl: String? = null,
+    val sourceUrl: String? = null,
+    val githubRepo: String? = null
 )
 
 @Serializable

@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import coil3.compose.AsyncImage
 import com.whitestore.data.installer.AppInstaller
 import com.whitestore.data.installer.InstallState
+import com.whitestore.data.model.AppSource
 import com.whitestore.ui.components.FullscreenImageViewer
 import com.whitestore.util.StorageManager
 import com.whitestore.viewmodel.StoreViewModel
@@ -40,16 +41,18 @@ import com.whitestore.viewmodel.StoreViewModel
 @Composable
 fun AppDetailScreen(
     packageName: String,
+    source: AppSource? = null,
     viewModel: StoreViewModel,
     installer: AppInstaller,
     onBack: () -> Unit,
     onNavigateToDeveloper: (name: String, companyId: String?) -> Unit = { _, _ -> }
 ) {
-    LaunchedEffect(packageName) {
-        viewModel.loadAppDetail(packageName)
+    LaunchedEffect(packageName, source) {
+        viewModel.loadAppDetail(packageName, source)
     }
 
     val detail by viewModel.currentDetail.collectAsState()
+    val availableSources by viewModel.availableAppSources.collectAsState()
     val isDetailLoading by viewModel.isDetailLoading.collectAsState()
     val installStates by installer.installState.collectAsState()
     val packageTrigger by installer.packageUpdateTrigger.collectAsState()
@@ -82,10 +85,12 @@ fun AppDetailScreen(
 
     val installState = installStates[packageName] ?: InstallState.Idle
 
-    val summary = remember(packageName) { viewModel.appSummaryCache[packageName] }
+    val summary = remember(packageName, source) { viewModel.getCachedSummary(packageName, source) }
 
     val coroutineScope = rememberCoroutineScope()
     var showShareSheet by remember { mutableStateOf(false) }
+    var showSourcePickerSheet by remember { mutableStateOf(false) }
+    var pendingSaveOnly by remember { mutableStateOf(false) }
     var selectedImageIndex by remember { mutableStateOf<Int?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -106,7 +111,9 @@ fun AppDetailScreen(
                                 showShareSheet = true
                             } else {
                                 val appName = detail?.appName ?: summary?.appName ?: packageName
-                                val shareText = "$appName в RuStore:\nhttps://www.rustore.ru/catalog/app/$packageName"
+                                val effectiveSource = detail?.source ?: summary?.source ?: AppSource.RUSTORE
+                                val targetUrl = detail?.sourceUrl ?: summary?.sourceUrl ?: "https://www.rustore.ru/catalog/app/$packageName"
+                                val shareText = "$appName (${effectiveSource.title}):\n$targetUrl"
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_SUBJECT, appName)
@@ -263,7 +270,13 @@ fun AppDetailScreen(
                             }
                             if (!app.versionName.isNullOrBlank()) {
                                 Text(
-                                    text = "Версия ${app.versionName}",
+                                    text = "Версия ${app.versionName} • ${app.source.title}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            } else {
+                                Text(
+                                    text = "Источник: ${app.source.title}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.outline
                                 )
@@ -363,15 +376,72 @@ fun AppDetailScreen(
                     }
                 }
 
+                // Source selector when app is available on multiple enabled sources
+                if (availableSources.size > 1) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Найдено в ${availableSources.size} источниках",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    itemsIndexed(availableSources) { _, srcDetail ->
+                                        val isCurrent = srcDetail.source == app.source
+                                        FilterChip(
+                                            selected = isCurrent,
+                                            onClick = { viewModel.selectDetailSource(srcDetail) },
+                                            label = {
+                                                val ver = srcDetail.versionName?.let { " • v$it" } ?: ""
+                                                Text("${srcDetail.source.shortLabel}$ver")
+                                            },
+                                            leadingIcon = if (isCurrent) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else null
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Primary Install / Open Button (Large Expressive with clear statuses)
                 item {
                     val onAction = {
-                        if (hasUpdate) {
-                            viewModel.startDownload(app.appId, app.packageName, app.appName)
-                        } else if (isInstalled) {
+                        if (isInstalled && !hasUpdate) {
                             installer.openApp(app.packageName)
+                        } else if (availableSources.size > 1) {
+                            pendingSaveOnly = false
+                            showSourcePickerSheet = true
                         } else {
-                            viewModel.startDownload(app.appId, app.packageName, app.appName)
+                            viewModel.startDownload(
+                                appId = app.appId,
+                                packageName = app.packageName,
+                                appName = app.appName,
+                                versionName = app.versionName,
+                                directDownloadUrl = app.directDownloadUrl,
+                                source = app.source
+                            )
                         }
                     }
 
@@ -488,7 +558,16 @@ fun AppDetailScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Button(
-                                        onClick = { viewModel.startDownload(app.appId, app.packageName, app.appName) },
+                                        onClick = {
+                                            viewModel.startDownload(
+                                                appId = app.appId,
+                                                packageName = app.packageName,
+                                                appName = app.appName,
+                                                versionName = app.versionName,
+                                                directDownloadUrl = app.directDownloadUrl,
+                                                source = app.source
+                                            )
+                                        },
                                         modifier = Modifier.weight(1f).height(54.dp),
                                         shape = RoundedCornerShape(20.dp),
                                         colors = ButtonDefaults.buttonColors(
@@ -697,13 +776,20 @@ fun AppDetailScreen(
                                 // Secondary button to download APK directly as a file to device storage
                                 FilledTonalIconButton(
                                     onClick = {
-                                        viewModel.startDownload(
-                                            appId = app.appId,
-                                            packageName = app.packageName,
-                                            appName = app.appName,
-                                            saveOnly = true,
-                                            versionName = app.versionName
-                                        )
+                                        if (availableSources.size > 1) {
+                                            pendingSaveOnly = true
+                                            showSourcePickerSheet = true
+                                        } else {
+                                            viewModel.startDownload(
+                                                appId = app.appId,
+                                                packageName = app.packageName,
+                                                appName = app.appName,
+                                                saveOnly = true,
+                                                versionName = app.versionName,
+                                                directDownloadUrl = app.directDownloadUrl,
+                                                source = app.source
+                                            )
+                                        }
                                     },
                                     modifier = Modifier.size(54.dp),
                                     shape = RoundedCornerShape(20.dp)
@@ -795,139 +881,190 @@ fun AppDetailScreen(
                     }
                 }
 
-                // Reviews & Ratings Section (Отзывы и оценки)
-                item {
-                    val ratingVal = app.rating?.average ?: 0.0
-                    val votesVal = app.rating?.votes ?: 0L
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Оценки и отзывы",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "RuStore",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = if (ratingVal > 0.0) String.format(Locale.getDefault(), "%.1f", ratingVal) else "—",
-                                        style = MaterialTheme.typography.displaySmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Row {
-                                        repeat(5) { starIndex ->
-                                            val starFilled = (starIndex + 1) <= ratingVal.toInt()
-                                            Icon(
-                                                imageVector = Icons.Default.Star,
-                                                contentDescription = null,
-                                                tint = if (starFilled) Color(0xFFFFB800) else MaterialTheme.colorScheme.surfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = if (votesVal > 0) "$votesVal оценок" else "Нет оценок",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.outline
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(20.dp))
-
-                                // Rating bar breakdowns visual
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                // Source & Reviews Section
+                if (app.source == AppSource.RUSTORE) {
+                    item {
+                        val ratingVal = app.rating?.average ?: 0.0
+                        val votesVal = app.rating?.votes ?: 0L
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    listOf(5, 4, 3, 2, 1).forEach { star ->
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "$star",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.width(10.dp)
-                                            )
-                                            val barFraction = if (ratingVal > 0.0) {
-                                                when (star) {
-                                                    5 -> 0.70f * (ratingVal / 5f).toFloat()
-                                                    4 -> 0.20f * (ratingVal / 5f).toFloat()
-                                                    3 -> 0.08f
-                                                    2 -> 0.04f
-                                                    else -> 0.05f
-                                                }
-                                            } else 0f
-                                            LinearProgressIndicator(
-                                                progress = { barFraction.coerceIn(0f, 1f) },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(6.dp)
-                                                    .clip(RoundedCornerShape(3.dp)),
-                                                color = Color(0xFFFFB800),
-                                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                                            )
+                                    Text(
+                                        text = "Оценки и отзывы",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "RuStore",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = if (ratingVal > 0.0) String.format(Locale.getDefault(), "%.1f", ratingVal) else "—",
+                                            style = MaterialTheme.typography.displaySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Row {
+                                            repeat(5) { starIndex ->
+                                                val starFilled = (starIndex + 1) <= ratingVal.toInt()
+                                                Icon(
+                                                    imageVector = Icons.Default.Star,
+                                                    contentDescription = null,
+                                                    tint = if (starFilled) Color(0xFFFFB800) else MaterialTheme.colorScheme.surfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = if (votesVal > 0) "$votesVal оценок" else "Нет оценок",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(20.dp))
+
+                                    // Rating bar breakdowns visual
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        listOf(5, 4, 3, 2, 1).forEach { star ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "$star",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.width(10.dp)
+                                                )
+                                                val barFraction = if (ratingVal > 0.0) {
+                                                    when (star) {
+                                                        5 -> 0.70f * (ratingVal / 5f).toFloat()
+                                                        4 -> 0.20f * (ratingVal / 5f).toFloat()
+                                                        3 -> 0.08f
+                                                        2 -> 0.04f
+                                                        else -> 0.05f
+                                                    }
+                                                } else 0f
+                                                LinearProgressIndicator(
+                                                    progress = { barFraction.coerceIn(0f, 1f) },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(6.dp)
+                                                        .clip(RoundedCornerShape(3.dp)),
+                                                    color = Color(0xFFFFB800),
+                                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                                )
+                                            }
                                         }
                                     }
                                 }
+
+                                Spacer(modifier = Modifier.height(14.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            try {
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.rustore.ru/catalog/app/${app.packageName}"))
+                                                context.startActivity(intent)
+                                            } catch (e: Exception) {
+                                                // Ignore
+                                            }
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Читать все отзывы на RuStore",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            Spacer(modifier = Modifier.height(10.dp))
-
+                        }
+                    }
+                } else if (!app.sourceUrl.isNullOrBlank()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(app.sourceUrl))
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        // Ignore
+                                    }
+                                }
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        try {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.rustore.ru/catalog/app/${app.packageName}"))
-                                            context.startActivity(intent)
-                                        } catch (e: Exception) {
-                                            // Ignore
-                                        }
-                                    }
-                                    .padding(vertical = 6.dp),
+                                    .padding(16.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Читать все отзывы на RuStore",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                Column {
+                                    Text(
+                                        text = "Страница в ${app.source.title}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = app.sourceUrl,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -1010,10 +1147,12 @@ fun AppDetailScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
+                    val effectiveSource = detail?.source ?: summary?.source ?: AppSource.RUSTORE
+                    val targetUrl = detail?.sourceUrl ?: summary?.sourceUrl ?: "https://www.rustore.ru/catalog/app/$packageName"
                     Button(
                         onClick = {
                             showShareSheet = false
-                            val shareText = "$appName в RuStore:\nhttps://www.rustore.ru/catalog/app/$packageName"
+                            val shareText = "$appName (${effectiveSource.title}):\n$targetUrl"
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_SUBJECT, appName)
@@ -1027,7 +1166,7 @@ fun AppDetailScreen(
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Поделиться ссылкой на RuStore")
+                        Text("Поделиться ссылкой (${effectiveSource.shortLabel})")
                     }
 
                     FilledTonalButton(
@@ -1061,6 +1200,109 @@ fun AppDetailScreen(
                         Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Text("Сохранить APK в Загрузки")
+                    }
+                }
+            }
+        }
+
+        if (showSourcePickerSheet && availableSources.isNotEmpty()) {
+            ModalBottomSheet(
+                onDismissRequest = { showSourcePickerSheet = false },
+                sheetState = rememberModalBottomSheetState(),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (pendingSaveOnly) "Сохранить APK из источника" else "Выберите источник для установки",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Приложение доступно в нескольких включённых источниках:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    availableSources.forEach { srcDetail ->
+                        val sizeText = srcDetail.fileSize?.takeIf { it > 0 }?.let { " • ${StorageManager.formatBytes(it)}" } ?: ""
+                        val verText = srcDetail.versionName?.takeIf { it.isNotBlank() }?.let { "v$it" } ?: "Последняя версия"
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    showSourcePickerSheet = false
+                                    viewModel.selectDetailSource(srcDetail)
+                                    viewModel.startDownload(
+                                        appId = srcDetail.appId,
+                                        packageName = srcDetail.packageName,
+                                        appName = srcDetail.appName,
+                                        saveOnly = pendingSaveOnly,
+                                        versionName = srcDetail.versionName,
+                                        directDownloadUrl = srcDetail.directDownloadUrl,
+                                        source = srcDetail.source
+                                    )
+                                },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (srcDetail.source == detail?.source) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = when (srcDetail.source) {
+                                            AppSource.RUSTORE -> Icons.Default.ShoppingBag
+                                            AppSource.IZZYONDROID -> Icons.Default.Extension
+                                            AppSource.FDROID -> Icons.Default.Storefront
+                                            AppSource.GITHUB_RELEASES -> Icons.Default.Code
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = srcDetail.source.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "$verText$sizeText",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Выбрать",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                 }
             }

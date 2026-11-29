@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_updates">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.whitestore"
+            android:targetPackage="com.izzywhite"
             android:targetClass="com.whitestore.MainActivity">
             <extra android:name="shortcut" android:value="updates" />
         </intent>
@@ -21,7 +21,7 @@
         android:shortcutLongLabel="@string/shortcut_my">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.whitestore"
+            android:targetPackage="com.izzywhite"
             android:targetClass="com.whitestore.MainActivity">
             <extra android:name="shortcut" android:value="profile" />
         </intent>

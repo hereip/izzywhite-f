@@ -12,5 +12,7 @@ data class AppUpdateInfo(
     val targetVersionName: String,
     val fileSize: Long,
     val iconUrl: String?,
-    val localIconBitmap: ImageBitmap? = null
+    val localIconBitmap: ImageBitmap? = null,
+    val source: AppSource = AppSource.RUSTORE,
+    val directDownloadUrl: String? = null
 )

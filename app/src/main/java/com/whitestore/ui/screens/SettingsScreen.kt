@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import com.whitestore.data.model.AppSource
 import com.whitestore.data.prefs.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,7 +48,9 @@ import com.whitestore.data.prefs.RecentAppsFilter
 import com.whitestore.data.prefs.RecentHistoryDepth
 import com.whitestore.data.prefs.UpdateNetworkMode
 import com.whitestore.data.updater.UpdateCheckReceiver
+import com.whitestore.ui.components.AddGithubRepoDialog
 import com.whitestore.ui.components.ConnectedButtonGroup
+import com.whitestore.ui.components.KonataEasterEggState
 import com.whitestore.ui.theme.AccentColor
 import com.whitestore.ui.theme.AppThemeMode
 import com.whitestore.ui.theme.ThemePreferences
@@ -59,6 +63,7 @@ import com.whitestore.util.TimeFormatUtils
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    onNavigateToSourcesSettings: () -> Unit = {},
     onNavigateToDesignSettings: () -> Unit = {},
     onNavigateToHomeScreenSettings: () -> Unit = {},
     onNavigateToStorageSettings: () -> Unit = {},
@@ -366,29 +371,24 @@ fun SettingsScreen(
                 }
             }
 
-            // Material 3 Wavy Divider separating app functionality from donation/support
+            // 6. Источники (отдельный экран с кнопками IzzyOnDroid, RuStore, F-Droid, GitHub Releases)
             item {
-                com.whitestore.ui.components.M3WavyDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                    waveHeight = 3.5.dp,
-                    waveLength = 14.dp,
-                    strokeWidth = 2.dp
-                )
-            }
-
-            // 4. Поддержать проект донатом (CloudTips)
-            item {
+                val activeSourcesSummary = remember(
+                    AppPreferences.sourceIzzyOnDroidEnabled.value,
+                    AppPreferences.sourceRuStoreEnabled.value,
+                    AppPreferences.sourceFDroidEnabled.value,
+                    AppPreferences.sourceGithubEnabled.value
+                ) {
+                    AppPreferences.enabledSources().joinToString(", ") { it.title }
+                        .ifBlank { "Нет активных источников" }
+                }
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .clickable {
-                            val donateIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://pay.cloudtips.ru/p/6aea26b5"))
-                            context.startActivity(donateIntent)
-                        },
+                        .clickable(onClick = onNavigateToSourcesSettings),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
                     )
                 ) {
                     Row(
@@ -401,13 +401,13 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.primary),
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Favorite,
+                                imageVector = Icons.Default.CloudDownload,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
 
@@ -415,28 +415,160 @@ fun SettingsScreen(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Поддержать проект",
+                                text = "Источники",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Донат автору на CloudTips • Спасибо!",
+                                text = activeSourcesSummary,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.outline
                         )
                     }
                 }
             }
 
-            // 6. Developer / GitHub Card
+            // Material 3 Wavy Divider separating sources from credits
+            item {
+                com.whitestore.ui.components.M3WavyDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                    waveHeight = 3.5.dp,
+                    waveLength = 14.dp,
+                    strokeWidth = 2.dp
+                )
+            }
+
+            // 7. Создатели проекта
+            item {
+                Text(
+                    text = "Создатели",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(start = 4.dp, bottom = 2.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            KonataEasterEggState.registerCreatorTap()
+                        }
+                )
+            }
+
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable {
+                            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/hereip/izzywhite-f"))
+                            context.startActivity(browserIntent)
+                        },
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(14.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Создатель форка: hereip",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "IzzyWhite (izzywhite-f) • GitHub",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/hereip/izzywhite-f"))
+                                    context.startActivity(intent)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "GitHub",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/hereip_chan"))
+                                    context.startActivity(intent)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Telegram @hereip_chan",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. Оригинальный разработчик WhiteStore (Rom4ik-12)
             item {
                 Card(
                     modifier = Modifier
@@ -445,6 +577,108 @@ fun SettingsScreen(
                         .clickable {
                             val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Rom4ik-12/WhiteStore"))
                             context.startActivity(browserIntent)
+                        },
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Code,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(14.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Автор WhiteStore: Rom4ik-12",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Создатель оригинального проекта WhiteStore",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.outline
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Rom4ik-12/WhiteStore"))
+                                    context.startActivity(intent)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "GitHub",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/whitestorefoss"))
+                                    context.startActivity(intent)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Telegram @whitestorefoss",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 9. Поддержать автора оригинального проекта (CloudTips)
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable {
+                            val donateIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://pay.cloudtips.ru/p/6aea26b5"))
+                            context.startActivity(donateIntent)
                         },
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -460,13 +694,13 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Code,
+                                imageVector = Icons.Default.Favorite,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
 
@@ -474,14 +708,15 @@ fun SettingsScreen(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Разработчик",
+                                text = "Поддержать автора WhiteStore",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Репозиторий на GitHub",
+                                text = "Донат Rom4ik-12 на CloudTips • Спасибо за оригинал!",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
@@ -498,9 +733,9 @@ fun SettingsScreen(
             item {
                 val versionName = remember {
                     try {
-                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.6"
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.0"
                     } catch (e: Exception) {
-                        "1.0.6"
+                        "1.0.0"
                     }
                 }
                 Box(
@@ -510,7 +745,7 @@ fun SettingsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "WhiteStore v$versionName • Material Expressive",
+                        text = "IzzyWhite v$versionName • Форк WhiteStore • by hereip",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.outline
                     )
@@ -521,7 +756,7 @@ fun SettingsScreen(
 }
 
 /**
- * Screen to choose which installed apps should be excluded/ignored from updates.
+ * Screen to manage app sources (IzzyOnDroid, RuStore, F-Droid, GitHub Releases).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -863,7 +1098,7 @@ fun DesignSettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Выберите стиль иконки WhiteStore на рабочем столе",
+                            text = "Выберите стиль иконки IzzyWhite на рабочем столе",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2940,6 +3175,323 @@ fun RecentSettingsScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Sub-screen: "Источники" - выбор и управление источниками приложений
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SourcesSettingsScreen(
+    viewModel: com.whitestore.viewmodel.StoreViewModel,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var izzyEnabled by remember { mutableStateOf(AppPreferences.sourceIzzyOnDroidEnabled.value) }
+    var ruStoreEnabled by remember { mutableStateOf(AppPreferences.sourceRuStoreEnabled.value) }
+    var fDroidEnabled by remember { mutableStateOf(AppPreferences.sourceFDroidEnabled.value) }
+    var githubEnabled by remember { mutableStateOf(AppPreferences.sourceGithubEnabled.value) }
+
+    var isRefreshingIzzy by remember { mutableStateOf(false) }
+    var izzyRefreshMessage by remember { mutableStateOf<String?>(null) }
+
+    fun toggleSource(source: AppSource, enabled: Boolean) {
+        AppPreferences.setSourceEnabled(context, source, enabled)
+        when (source) {
+            AppSource.IZZYONDROID -> izzyEnabled = enabled
+            AppSource.RUSTORE -> ruStoreEnabled = enabled
+            AppSource.FDROID -> fDroidEnabled = enabled
+            AppSource.GITHUB_RELEASES -> githubEnabled = enabled
+        }
+        viewModel.onSourcesConfigChanged()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Источники") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .padding(innerPadding)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Text(
+                    text = "Включённые источники используются при загрузке витрины, поиске, скачивании APK и проверке обновлений.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
+            item {
+                SourceToggleCard(
+                    source = AppSource.IZZYONDROID,
+                    icon = Icons.Default.Extension,
+                    enabled = izzyEnabled,
+                    onToggle = { toggleSource(AppSource.IZZYONDROID, it) },
+                    extraContent = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = izzyRefreshMessage ?: "Индекс репозитория apt.izzysoft.de",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            FilledTonalButton(
+                                onClick = {
+                                    if (!isRefreshingIzzy) {
+                                        scope.launch {
+                                            isRefreshingIzzy = true
+                                            val count = viewModel.refreshIzzyOnDroidIndex()
+                                            izzyRefreshMessage = if (count > 0) {
+                                                "Загружено приложений: $count"
+                                            } else {
+                                                "Не удалось обновить индекс"
+                                            }
+                                            isRefreshingIzzy = false
+                                        }
+                                    }
+                                },
+                                enabled = !isRefreshingIzzy,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (isRefreshingIzzy) "Обновление..." else "Обновить индекс",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+
+            item {
+                SourceToggleCard(
+                    source = AppSource.RUSTORE,
+                    icon = Icons.Default.ShoppingBag,
+                    enabled = ruStoreEnabled,
+                    onToggle = { toggleSource(AppSource.RUSTORE, it) }
+                )
+            }
+
+            item {
+                SourceToggleCard(
+                    source = AppSource.FDROID,
+                    icon = Icons.Default.Storefront,
+                    enabled = fDroidEnabled,
+                    onToggle = { toggleSource(AppSource.FDROID, it) }
+                )
+            }
+
+            item {
+                val githubRepos by AppPreferences.githubRepos
+                var showAddRepoDialog by remember { mutableStateOf(false) }
+
+                SourceToggleCard(
+                    source = AppSource.GITHUB_RELEASES,
+                    icon = Icons.Default.Code,
+                    enabled = githubEnabled,
+                    onToggle = { toggleSource(AppSource.GITHUB_RELEASES, it) },
+                    extraContent = {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (githubRepos.isEmpty()) {
+                                        "Репозитории не добавлены"
+                                    } else {
+                                        "Добавлено репозиториев: ${githubRepos.size}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                FilledTonalButton(
+                                    onClick = { showAddRepoDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Добавить",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+
+                            githubRepos.sorted().forEach { repo ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = repo,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.removeGithubRepo(repo) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Удалить $repo",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
+
+                if (showAddRepoDialog) {
+                    AddGithubRepoDialog(
+                        viewModel = viewModel,
+                        onDismiss = { showAddRepoDialog = false }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceToggleCard(
+    source: AppSource,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    extraContent: (@Composable () -> Unit)? = null
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (enabled) {
+                MaterialTheme.colorScheme.surfaceContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
+        ),
+        border = if (enabled) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(16.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(
+                            if (enabled) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (enabled) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = source.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = source.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                FilledTonalButton(
+                    onClick = { onToggle(!enabled) },
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (enabled) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (enabled) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                ) {
+                    Text(
+                        text = if (enabled) "Включён" else "Выключен",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (extraContent != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                extraContent()
             }
         }
     }

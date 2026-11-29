@@ -6,8 +6,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
 import com.whitestore.data.prefs.AppPreferences
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import com.whitestore.ui.components.KonataRunnerOverlay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.History
@@ -68,7 +71,21 @@ class MainActivity : ComponentActivity() {
 fun WhiteStoreNavigation(app: WhiteStoreApp, mainActivity: MainActivity? = null) {
     val navController = rememberNavController()
     val viewModel = remember {
-        StoreViewModel(app.apiService, app.appInstaller, app.selfUpdateManager, app)
+        StoreViewModel(
+            apiService = app.apiService,
+            fDroidApiService = app.fDroidApiService,
+            izzyOnDroidApiService = app.izzyOnDroidApiService,
+            githubReleasesApiService = app.githubReleasesApiService,
+            installer = app.appInstaller,
+            selfUpdateManager = app.selfUpdateManager,
+            context = app
+        )
+    }
+
+    val navigateToDetail: (String, com.whitestore.data.model.AppSource?) -> Unit = { pkg, source ->
+        val encodedPkg = android.net.Uri.encode(pkg)
+        val sourceParam = source?.name ?: ""
+        navController.navigate("detail/$encodedPkg?source=$sourceParam")
     }
 
     val shortcutTarget = mainActivity?.pendingShortcut?.value
@@ -100,6 +117,7 @@ fun WhiteStoreNavigation(app: WhiteStoreApp, mainActivity: MainActivity? = null)
     // Show Bottom Navigation only on main tabs
     val showBottomBar = currentRoute == "catalog" || currentRoute == "recent" || currentRoute == "profile"
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         bottomBar = {
             AnimatedVisibility(
@@ -182,8 +200,8 @@ fun WhiteStoreNavigation(app: WhiteStoreApp, mainActivity: MainActivity? = null)
                 MainCatalogScreen(
                     viewModel = viewModel,
                     installer = app.appInstaller,
-                    onNavigateToDetail = { pkg ->
-                        navController.navigate("detail/$pkg")
+                    onNavigateToDetail = { pkg, source ->
+                        navigateToDetail(pkg, source)
                     }
                 )
             }
@@ -192,7 +210,7 @@ fun WhiteStoreNavigation(app: WhiteStoreApp, mainActivity: MainActivity? = null)
                     viewModel = viewModel,
                     installer = app.appInstaller,
                     onNavigateToDetail = { pkg ->
-                        navController.navigate("detail/$pkg")
+                        navigateToDetail(pkg, null)
                     },
                     onNavigateToSettings = {
                         navController.navigate("recent_settings")
@@ -207,7 +225,7 @@ fun WhiteStoreNavigation(app: WhiteStoreApp, mainActivity: MainActivity? = null)
                     onNavigateToMyApps = { navController.navigate("my_apps") },
                     onNavigateToUpdates = { navController.navigate("updates") },
                     onNavigateToDetail = { pkg ->
-                        navController.navigate("detail/$pkg")
+                        navigateToDetail(pkg, null)
                     }
                 )
             }
@@ -218,18 +236,25 @@ fun WhiteStoreNavigation(app: WhiteStoreApp, mainActivity: MainActivity? = null)
                     onNavigateToIgnoredApps = { navController.navigate("ignored_apps") },
                     onBack = { navController.popBackStack() },
                     onNavigateToDetail = { pkg ->
-                        navController.navigate("detail/$pkg")
+                        navigateToDetail(pkg, null)
                     }
                 )
             }
             composable("settings") {
                 SettingsScreen(
+                    onNavigateToSourcesSettings = { navController.navigate("sources_settings") },
                     onNavigateToDesignSettings = { navController.navigate("design_settings") },
                     onNavigateToHomeScreenSettings = { navController.navigate("home_settings") },
                     onNavigateToRecentSettings = { navController.navigate("recent_settings") },
                     onNavigateToStorageSettings = { navController.navigate("storage_settings") },
                     onNavigateToInstallSettings = { navController.navigate("install_settings") },
                     onNavigateToIgnoredApps = { navController.navigate("ignored_apps") },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable("sources_settings") {
+                SourcesSettingsScreen(
+                    viewModel = viewModel,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -272,12 +297,25 @@ fun WhiteStoreNavigation(app: WhiteStoreApp, mainActivity: MainActivity? = null)
                 )
             }
             composable(
-                route = "detail/{packageName}",
-                arguments = listOf(navArgument("packageName") { type = NavType.StringType })
+                route = "detail/{packageName}?source={source}",
+                arguments = listOf(
+                    navArgument("packageName") { type = NavType.StringType },
+                    navArgument("source") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
             ) { backStackEntry ->
-                val packageName = backStackEntry.arguments?.getString("packageName") ?: ""
+                val rawPkg = backStackEntry.arguments?.getString("packageName") ?: ""
+                val packageName = android.net.Uri.decode(rawPkg)
+                val rawSource = backStackEntry.arguments?.getString("source")?.takeIf { it.isNotBlank() }
+                val source = rawSource?.let { name ->
+                    com.whitestore.data.model.AppSource.entries.firstOrNull { it.name == name }
+                }
                 AppDetailScreen(
                     packageName = packageName,
+                    source = source,
                     viewModel = viewModel,
                     installer = app.appInstaller,
                     onBack = { navController.popBackStack() },
@@ -320,10 +358,15 @@ fun WhiteStoreNavigation(app: WhiteStoreApp, mainActivity: MainActivity? = null)
                     installer = app.appInstaller,
                     onBack = { navController.popBackStack() },
                     onNavigateToDetail = { pkg ->
-                        navController.navigate("detail/$pkg")
+                        navigateToDetail(pkg, null)
                     }
                 )
             }
         }
+    }
+
+    KonataRunnerOverlay(
+        bottomClearance = if (showBottomBar) 88.dp else 12.dp
+    )
     }
 }

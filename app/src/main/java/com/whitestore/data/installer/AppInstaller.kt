@@ -174,9 +174,10 @@ class AppInstaller(
         updateState(packageName, InstallState.Idle)
 
         try {
+            val safeKey = safeFileKey(packageName)
             val apkDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "apks")
-            val apkFile = File(apkDir, "$packageName.apk")
-            val zipFile = File(apkDir, "$packageName.zip")
+            val apkFile = File(apkDir, "$safeKey.apk")
+            val zipFile = File(apkDir, "$safeKey.zip")
             if (apkFile.exists()) apkFile.delete()
             if (zipFile.exists()) zipFile.delete()
         } catch (e: Exception) {
@@ -206,8 +207,9 @@ class AppInstaller(
         val apkDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "apks")
         if (!apkDir.exists()) apkDir.mkdirs()
 
+        val safeKey = safeFileKey(packageName)
         val isZip = downloadUrl.contains(".zip", ignoreCase = true)
-        val downloadedFile = File(apkDir, if (isZip) "$packageName.zip" else "$packageName.apk")
+        val downloadedFile = File(apkDir, if (isZip) "$safeKey.zip" else "$safeKey.apk")
         val currentFile = downloadedFile
 
         val existingBytes = if (downloadedFile.exists()) downloadedFile.length() else 0L
@@ -372,7 +374,7 @@ class AppInstaller(
 
             val targetApkFile = if (isZip) {
                 updateState(packageName, InstallState.Extracting)
-                val extracted = extractApkFromZip(downloadedFile, apkDir, packageName)
+                val extracted = extractApkFromZip(downloadedFile, apkDir, safeKey)
                 // Remove the zip archive immediately to free up device cache space
                 try {
                     if (downloadedFile.exists()) {
@@ -476,11 +478,15 @@ class AppInstaller(
         return null
     }
 
+    private fun safeFileKey(packageName: String): String {
+        return packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    }
+
     fun getApkFile(packageName: String): File? {
         val file = apkFileMap[packageName]
         if (file != null && file.exists()) return file
         val apkDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "apks")
-        val fallback = File(apkDir, "$packageName.apk")
+        val fallback = File(apkDir, "${safeFileKey(packageName)}.apk")
         return if (fallback.exists()) fallback else null
     }
 
@@ -494,7 +500,7 @@ class AppInstaller(
     fun promptInstall(apkFile: File) {
         try {
             if (!canRequestPackageInstalls()) {
-                showToast("Разрешите установку неизвестных приложений для WhiteStore")
+                showToast("Разрешите установку неизвестных приложений для IzzyWhite")
                 openInstallPermissionSettings()
                 return
             }

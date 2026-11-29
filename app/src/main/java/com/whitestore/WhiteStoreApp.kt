@@ -7,6 +7,9 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.whitestore.data.api.FDroidApiService
+import com.whitestore.data.api.GithubReleasesApiService
+import com.whitestore.data.api.IzzyOnDroidApiService
 import com.whitestore.data.api.RuStoreApiService
 import com.whitestore.data.installer.AppInstaller
 import com.whitestore.data.network.NetworkClientProvider
@@ -20,7 +23,19 @@ class WhiteStoreApp : Application(), SingletonImageLoader.Factory {
     lateinit var okHttpClient: OkHttpClient
         private set
 
+    lateinit var standardOkHttpClient: OkHttpClient
+        private set
+
     lateinit var apiService: RuStoreApiService
+        private set
+
+    lateinit var fDroidApiService: FDroidApiService
+        private set
+
+    lateinit var izzyOnDroidApiService: IzzyOnDroidApiService
+        private set
+
+    lateinit var githubReleasesApiService: GithubReleasesApiService
         private set
 
     lateinit var appInstaller: AppInstaller
@@ -35,18 +50,29 @@ class WhiteStoreApp : Application(), SingletonImageLoader.Factory {
         AppPreferences.init(this)
 
         okHttpClient = NetworkClientProvider.createRuStoreClient(this)
-        val standardClient = NetworkClientProvider.createStandardClient()
+        standardOkHttpClient = NetworkClientProvider.createStandardClient()
         apiService = RuStoreApiService(okHttpClient)
+        fDroidApiService = FDroidApiService(standardOkHttpClient)
+        izzyOnDroidApiService = IzzyOnDroidApiService(this, standardOkHttpClient)
+        githubReleasesApiService = GithubReleasesApiService(standardOkHttpClient)
         appInstaller = AppInstaller(this, okHttpClient)
-        selfUpdateManager = SelfUpdateManager(this, standardClient, appInstaller)
+        selfUpdateManager = SelfUpdateManager(this, standardOkHttpClient, appInstaller)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
+        val routedCallFactory = okhttp3.Call.Factory { request ->
+            val host = request.url.host.lowercase()
+            if (host == "rustore.ru" || host.endsWith(".rustore.ru")) {
+                okHttpClient.newCall(request)
+            } else {
+                standardOkHttpClient.newCall(request)
+            }
+        }
         return ImageLoader.Builder(context)
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(
-                        callFactory = { okHttpClient }
+                        callFactory = { routedCallFactory }
                     )
                 )
             }

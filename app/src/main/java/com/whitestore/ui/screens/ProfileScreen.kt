@@ -487,7 +487,7 @@ fun ProfileScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Тема оформления, о разработчике",
+                                text = "Тема, источники, о создателях",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -548,7 +548,7 @@ fun WhiteStoreUpdateCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.ShoppingBag,
-                        contentDescription = "WhiteStore",
+                        contentDescription = "IzzyWhite",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(26.dp)
                     )
@@ -559,7 +559,7 @@ fun WhiteStoreUpdateCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "WhiteStore",
+                            text = "IzzyWhite",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -614,7 +614,7 @@ fun WhiteStoreUpdateCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Download,
-                                contentDescription = "Обновить WhiteStore",
+                                contentDescription = "Обновить IzzyWhite",
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1113,7 +1113,16 @@ fun UpdatesScreen(
                                     ) {
                                         if (useIconUpdateButton) {
                                             FilledIconButton(
-                                                onClick = { viewModel.startDownload(update.appId, update.packageName, update.appName) },
+                                                onClick = {
+                                                    viewModel.startDownload(
+                                                        appId = update.appId,
+                                                        packageName = update.packageName,
+                                                        appName = update.appName,
+                                                        versionName = update.targetVersionName,
+                                                        directDownloadUrl = update.directDownloadUrl,
+                                                        source = update.source
+                                                    )
+                                                },
                                                 modifier = Modifier.size(40.dp),
                                                 shape = RoundedCornerShape(12.dp),
                                                 colors = IconButtonDefaults.filledIconButtonColors(
@@ -1129,7 +1138,16 @@ fun UpdatesScreen(
                                             }
                                         } else {
                                             Button(
-                                                onClick = { viewModel.startDownload(update.appId, update.packageName, update.appName) },
+                                                onClick = {
+                                                    viewModel.startDownload(
+                                                        appId = update.appId,
+                                                        packageName = update.packageName,
+                                                        appName = update.appName,
+                                                        versionName = update.targetVersionName,
+                                                        directDownloadUrl = update.directDownloadUrl,
+                                                        source = update.source
+                                                    )
+                                                },
                                                 shape = RoundedCornerShape(12.dp),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                             ) {
@@ -1231,7 +1249,14 @@ fun UpdatesScreen(
                                     if (useIconUpdateButton) {
                                         FilledIconButton(
                                             onClick = {
-                                                viewModel.startDownload(update.appId, update.packageName, update.appName)
+                                                viewModel.startDownload(
+                                                    appId = update.appId,
+                                                    packageName = update.packageName,
+                                                    appName = update.appName,
+                                                    versionName = update.targetVersionName,
+                                                    directDownloadUrl = update.directDownloadUrl,
+                                                    source = update.source
+                                                )
                                             },
                                             modifier = Modifier.size(40.dp),
                                             shape = RoundedCornerShape(12.dp),
@@ -1249,7 +1274,14 @@ fun UpdatesScreen(
                                     } else {
                                         Button(
                                             onClick = {
-                                                viewModel.startDownload(update.appId, update.packageName, update.appName)
+                                                viewModel.startDownload(
+                                                    appId = update.appId,
+                                                    packageName = update.packageName,
+                                                    appName = update.appName,
+                                                    versionName = update.targetVersionName,
+                                                    directDownloadUrl = update.directDownloadUrl,
+                                                    source = update.source
+                                                )
                                             },
                                             shape = RoundedCornerShape(12.dp),
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)

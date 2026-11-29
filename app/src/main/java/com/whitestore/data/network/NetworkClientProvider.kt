@@ -18,6 +18,7 @@ object NetworkClientProvider {
 
     private const val TAG = "NetworkClientProvider"
     private const val USER_AGENT = "RuStore/3.14.0 (Android 14; Mobile; arm64-v8a)"
+    private const val IZZYWHITE_USER_AGENT = "IzzyWhite/1.0.0 (Android)"
     private const val RUSTORE_VER_CODE = "12000"
 
     /**
@@ -52,11 +53,18 @@ object NetworkClientProvider {
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val original = chain.request()
-                val request = original.newBuilder()
-                    .header("User-Agent", USER_AGENT)
-                    .header("ruStoreVerCode", RUSTORE_VER_CODE)
-                    .header("Accept", "application/json")
-                    .build()
+                val host = original.url.host.lowercase()
+                val request = if (host == "rustore.ru" || host.endsWith(".rustore.ru")) {
+                    original.newBuilder()
+                        .header("User-Agent", USER_AGENT)
+                        .header("ruStoreVerCode", RUSTORE_VER_CODE)
+                        .header("Accept", "application/json")
+                        .build()
+                } else {
+                    original.newBuilder()
+                        .header("User-Agent", IZZYWHITE_USER_AGENT)
+                        .build()
+                }
                 chain.proceed(request)
             }
             .addInterceptor(loggingInterceptor)
@@ -102,11 +110,27 @@ object NetworkClientProvider {
             // Combined X509ExtendedTrustManager for Android Conscrypt RootTrustManager compatibility
             val combinedTrustManager = object : X509ExtendedTrustManager() {
                 override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {
-                    checkClientTrusted(chain, authType)
+                    try {
+                        val ext = systemTm as? X509ExtendedTrustManager
+                        if (ext != null) ext.checkClientTrusted(chain, authType, socket)
+                        else systemTm?.checkClientTrusted(chain, authType)
+                    } catch (e: Exception) {
+                        val extCustom = customTm as? X509ExtendedTrustManager
+                        if (extCustom != null) extCustom.checkClientTrusted(chain, authType, socket)
+                        else customTm?.checkClientTrusted(chain, authType) ?: throw e
+                    }
                 }
 
                 override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {
-                    checkClientTrusted(chain, authType)
+                    try {
+                        val ext = systemTm as? X509ExtendedTrustManager
+                        if (ext != null) ext.checkClientTrusted(chain, authType, engine)
+                        else systemTm?.checkClientTrusted(chain, authType)
+                    } catch (e: Exception) {
+                        val extCustom = customTm as? X509ExtendedTrustManager
+                        if (extCustom != null) extCustom.checkClientTrusted(chain, authType, engine)
+                        else customTm?.checkClientTrusted(chain, authType) ?: throw e
+                    }
                 }
 
                 override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
@@ -118,11 +142,35 @@ object NetworkClientProvider {
                 }
 
                 override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {
-                    checkServerTrusted(chain, authType)
+                    try {
+                        val ext = systemTm as? X509ExtendedTrustManager
+                        if (ext != null) ext.checkServerTrusted(chain, authType, socket)
+                        else systemTm?.checkServerTrusted(chain, authType)
+                    } catch (systemEx: Exception) {
+                        try {
+                            val extCustom = customTm as? X509ExtendedTrustManager
+                            if (extCustom != null) extCustom.checkServerTrusted(chain, authType, socket)
+                            else customTm?.checkServerTrusted(chain, authType)
+                        } catch (customEx: Exception) {
+                            throw systemEx
+                        }
+                    }
                 }
 
                 override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {
-                    checkServerTrusted(chain, authType)
+                    try {
+                        val ext = systemTm as? X509ExtendedTrustManager
+                        if (ext != null) ext.checkServerTrusted(chain, authType, engine)
+                        else systemTm?.checkServerTrusted(chain, authType)
+                    } catch (systemEx: Exception) {
+                        try {
+                            val extCustom = customTm as? X509ExtendedTrustManager
+                            if (extCustom != null) extCustom.checkServerTrusted(chain, authType, engine)
+                            else customTm?.checkServerTrusted(chain, authType)
+                        } catch (customEx: Exception) {
+                            throw systemEx
+                        }
+                    }
                 }
 
                 override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {

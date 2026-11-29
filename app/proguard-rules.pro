@@ -1,5 +1,5 @@
 # Kotlin Serialization
--keepattributes *Annotation*,InnerClasses
+-keepattributes *Annotation*,InnerClasses,Signature
 -dontnote kotlinx.serialization.SerializationKt
 -keepclassmembers class * {
     @kotlinx.serialization.SerialName <fields>;
@@ -14,6 +14,7 @@
     <init>(...);
 }
 -keepclassmembers class com.whitestore.data.model.** { *; }
+-keepclassmembers class com.whitestore.data.api.** { *; }
 
 # Coil 3
 -dontwarn coil3.**

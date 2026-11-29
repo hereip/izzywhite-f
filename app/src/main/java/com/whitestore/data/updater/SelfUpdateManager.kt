@@ -37,13 +37,13 @@ class SelfUpdateManager(
     private val appInstaller: AppInstaller
 ) {
     private val TAG = "SelfUpdateManager"
-    private val GITHUB_REPO = "Rom4ik-12/WhiteStore"
+    private val GITHUB_REPO = "hereip/izzywhite-f"
     private val CURRENT_VERSION: String
         get() = try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pInfo.versionName ?: "1.0.3"
+            pInfo.versionName ?: "1.0.0"
         } catch (e: Exception) {
-            "1.0.3"
+            "1.0.0"
         }
 
     private val json = Json {
@@ -62,7 +62,7 @@ class SelfUpdateManager(
             val request = Request.Builder()
                 .url(url)
                 .header("Accept", "application/vnd.github.v3+json")
-                .header("User-Agent", "WhiteStoreApp")
+                .header("User-Agent", "IzzyWhiteApp")
                 .build()
 
             val response = client.newCall(request).execute()
@@ -92,7 +92,7 @@ class SelfUpdateManager(
                 if (apkAsset != null) {
                     val state = SelfUpdateState.UpdateAvailable(
                         latestVersion = latestTag,
-                        releaseNotes = release.body ?: release.name ?: "Обновление WhiteStore",
+                        releaseNotes = release.body ?: release.name ?: "Обновление IzzyWhite",
                         downloadUrl = apkAsset.browser_download_url,
                         fileSize = apkAsset.size
                     )
@@ -131,7 +131,7 @@ class SelfUpdateManager(
             val apkDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "apks")
             if (!apkDir.exists()) apkDir.mkdirs()
 
-            val apkFile = File(apkDir, "WhiteStore_update.apk")
+            val apkFile = File(apkDir, "IzzyWhite_update.apk")
             if (apkFile.exists()) apkFile.delete()
 
             val inputStream: InputStream = body.byteStream()
